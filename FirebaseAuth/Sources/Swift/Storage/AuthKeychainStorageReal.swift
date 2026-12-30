@@ -20,19 +20,65 @@ final class AuthKeychainStorageReal: AuthKeychainStorage {
 
   private init() {}
 
+  #if os(macOS)
+    /// Strips Data Protection Keychain attributes so unprovisioned / ad-hoc macOS builds
+    /// can fall back to the local file-based `login.keychain` on `errSecMissingEntitlement`.
+    private func legacyQuery(_ query: [String: Any]) -> [String: Any] {
+      var stripped = query
+      stripped.removeValue(forKey: kSecUseDataProtectionKeychain as String)
+      stripped.removeValue(forKey: kSecAttrAccessible as String)
+      stripped.removeValue(forKey: kSecAttrAccessGroup as String)
+      return stripped
+    }
+
+    private func legacyAttributes(_ attributes: [String: Any]) -> [String: Any] {
+      var stripped = attributes
+      stripped.removeValue(forKey: kSecAttrAccessible as String)
+      return stripped
+    }
+  #endif
+
   func get(query: [String: Any], result: inout AnyObject?) -> OSStatus {
-    return SecItemCopyMatching(query as CFDictionary, &result)
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    #if os(macOS)
+      if status == errSecMissingEntitlement {
+        result = nil
+        return SecItemCopyMatching(legacyQuery(query) as CFDictionary, &result)
+      }
+    #endif
+    return status
   }
 
   func add(query: [String: Any]) -> OSStatus {
-    return SecItemAdd(query as CFDictionary, nil)
+    let status = SecItemAdd(query as CFDictionary, nil)
+    #if os(macOS)
+      if status == errSecMissingEntitlement {
+        return SecItemAdd(legacyQuery(query) as CFDictionary, nil)
+      }
+    #endif
+    return status
   }
 
   func update(query: [String: Any], attributes: [String: Any]) -> OSStatus {
-    SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    #if os(macOS)
+      if status == errSecMissingEntitlement {
+        return SecItemUpdate(
+          legacyQuery(query) as CFDictionary,
+          legacyAttributes(attributes) as CFDictionary
+        )
+      }
+    #endif
+    return status
   }
 
   @discardableResult func delete(query: [String: Any]) -> OSStatus {
-    return SecItemDelete(query as CFDictionary)
+    let status = SecItemDelete(query as CFDictionary)
+    #if os(macOS)
+      if status == errSecMissingEntitlement {
+        return SecItemDelete(legacyQuery(query) as CFDictionary)
+      }
+    #endif
+    return status
   }
 }
